@@ -52,6 +52,7 @@ export function installTool(req: {
   toolId: string;
   downloadUrlOverride?: string;
   installDir?: string;
+  cacheDir?: string;
 }): Promise<ToolView> {
   return invoke("launcher_install_tool", { req });
 }

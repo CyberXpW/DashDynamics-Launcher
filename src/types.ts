@@ -20,6 +20,7 @@ export interface InstalledToolRecord {
   exePath: string;
   installedVersion: string;
   installedAt: string;
+  cacheDir?: string;
 }
 
 export interface LauncherConfig {

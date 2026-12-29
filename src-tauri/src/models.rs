@@ -23,13 +23,14 @@ pub struct LauncherSession {
     pub expires_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct InstalledToolRecord {
     pub install_dir: String,
     pub exe_path: String,
     pub installed_version: String,
     pub installed_at: String,
+    pub cache_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +105,13 @@ pub fn default_install_root() -> String {
             .to_string();
     }
     r"C:\DashDynamics".to_string()
+}
+
+pub fn default_cache_dir() -> String {
+    match shared_data_dir() {
+        Ok(base) => base.join("cache").to_string_lossy().to_string(),
+        Err(_) => r"C:\DashDynamics\cache".to_string(),
+    }
 }
 
 pub fn config_path() -> Result<PathBuf, String> {

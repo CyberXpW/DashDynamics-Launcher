@@ -14,8 +14,8 @@ use sysinfo::System;
 use tauri::{AppHandle, Emitter};
 
 use crate::models::{
-    load_config, load_session, save_config, shared_data_dir, CatalogTool, InstalledToolRecord,
-    LauncherConfig, LauncherState, ToolView,
+    default_cache_dir, load_config, load_session, save_config, shared_data_dir, CatalogTool,
+    InstalledToolRecord, LauncherConfig, LauncherState, ToolView,
 };
 
 #[cfg(windows)]
@@ -44,7 +44,9 @@ pub fn builtin_catalog() -> Vec<CatalogTool> {
                 "dash-clipper.exe".to_string(),
                 "Dash Clipper.exe".to_string(),
             ],
-            download_url: None,
+            download_url: Some(
+                "https://github.com/CyberXpW/DashClipper/releases/latest/download/DashClipper-win-x64.zip".to_string(),
+            ),
             sha256: None,
             size_label: Some("~145 MB".to_string()),
             release_notes: vec![
@@ -83,6 +85,30 @@ fn resolve_exe_in_dir(dir: &Path, exe_names: &[String]) -> Option<PathBuf> {
         candidates.push(dir.join("src-tauri").join("target").join("debug").join(name));
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+fn find_exe_recursive(dir: &Path, exe_names: &[String]) -> Option<PathBuf> {
+    fn walk(dir: &Path, exe_names: &[String]) -> Option<PathBuf> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return None,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = walk(&path, exe_names) {
+                    return Some(found);
+                }
+            } else if exe_names
+                .iter()
+                .any(|n| path.file_name().and_then(|s| s.to_str()) == Some(n.as_str()))
+            {
+                return Some(path);
+            }
+        }
+        None
+    }
+    walk(dir, exe_names)
 }
 
 fn is_exe_running(sys: &System, exe_path: &Path) -> bool {
@@ -145,6 +171,7 @@ pub fn build_tool_views(cfg: &LauncherConfig, catalog: Vec<CatalogTool>) -> Vec<
                         exe_path: exe.to_string_lossy().to_string(),
                         installed_version: cat.version.clone(),
                         installed_at: String::new(),
+                        cache_dir: default_cache_dir(),
                     });
                 }
             }
@@ -283,6 +310,7 @@ pub async fn launcher_link_existing(tool_id: String, path: String) -> Result<Lau
             exe_path: exe_path.to_string_lossy().to_string(),
             installed_version: cat.version.clone(),
             installed_at: Utc::now().to_rfc3339(),
+            cache_dir: default_cache_dir(),
         },
     );
     save_config(&cfg)?;
@@ -301,6 +329,7 @@ pub struct InstallToolReq {
     pub tool_id: String,
     pub download_url_override: Option<String>,
     pub install_dir: Option<String>,
+    pub cache_dir: Option<String>,
 }
 
 #[tauri::command]
@@ -343,6 +372,16 @@ pub async fn launcher_install_tool(app: AppHandle, req: InstallToolReq) -> Resul
         .unwrap_or_else(|| PathBuf::from(&cfg.default_install_root).join(&cat.name));
     std::fs::create_dir_all(&install_dir)
         .map_err(|e| format!("Falha ao criar pasta de instalação: {e}"))?;
+
+    let cache_dir = req
+        .cache_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(default_cache_dir()));
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Falha ao criar pasta de cache: {e}"))?;
 
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut m) = cancel_map().lock() {
@@ -470,13 +509,15 @@ pub async fn launcher_install_tool(app: AppHandle, req: InstallToolReq) -> Resul
         if !status.success() {
             return Err("Extração do arquivo .zip falhou.".to_string());
         }
-        resolve_exe_in_dir(&install_dir, &cat.exe_names).ok_or_else(|| {
-            format!(
-                "Pacote extraído, mas executável ({}) não foi encontrado em {}.",
-                cat.exe_names.join(" / "),
-                install_dir.display()
-            )
-        })?
+        resolve_exe_in_dir(&install_dir, &cat.exe_names)
+            .or_else(|| find_exe_recursive(&install_dir, &cat.exe_names))
+            .ok_or_else(|| {
+                format!(
+                    "Pacote extraído, mas executável ({}) não foi encontrado em {}.",
+                    cat.exe_names.join(" / "),
+                    install_dir.display()
+                )
+            })?
     } else {
         let target_exe = install_dir.join(
             cat.exe_names
@@ -496,6 +537,7 @@ pub async fn launcher_install_tool(app: AppHandle, req: InstallToolReq) -> Resul
             exe_path: exe_path.to_string_lossy().to_string(),
             installed_version: cat.version.clone(),
             installed_at: Utc::now().to_rfc3339(),
+            cache_dir: cache_dir.to_string_lossy().to_string(),
         },
     );
     save_config(&cfg)?;
@@ -568,6 +610,11 @@ pub async fn launcher_launch_tool(tool_id: String) -> Result<u32, String> {
     let mut cmd = Command::new(&exe_p);
     if let Some(parent) = exe_p.parent() {
         cmd.current_dir(parent);
+    }
+    if let Some(rec) = cfg.tools.get(&tool_id) {
+        if !rec.cache_dir.trim().is_empty() {
+            cmd.env("DASH_DYNAMICS_CACHE_DIR", rec.cache_dir.trim());
+        }
     }
     cmd.env("DASH_DYNAMICS_TOKEN", &session.token)
         .env("DASH_DYNAMICS_USER", &session.user.email)

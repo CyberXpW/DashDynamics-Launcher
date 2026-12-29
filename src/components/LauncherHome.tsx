@@ -47,6 +47,16 @@ function fmtBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function pickDirectory(title: string, defaultPath?: string): Promise<string | null> {
+  const picked = await openDialog({
+    directory: true,
+    multiple: false,
+    title,
+    defaultPath: defaultPath || undefined,
+  });
+  return typeof picked === "string" ? picked : null;
+}
+
 export function LauncherHome({ state, onStateChange, onSignedOut }: Props) {
   const [tab, setTab] = useState<"apps" | "settings">("apps");
   const [selectedId, setSelectedId] = useState<string>(state.tools[0]?.id ?? "dash-clipper");
@@ -142,12 +152,24 @@ export function LauncherHome({ state, onStateChange, onSignedOut }: Props) {
     setBusyId(tool.id);
     setInstallModalTool(null);
     try {
+      const installDir = await pickDirectory(
+        `Pasta de instalação de ${tool.name}`,
+        state.config.defaultInstallRoot,
+      );
+      if (!installDir) return;
+      const defaultCache = state.sharedDataDir || state.config.defaultInstallRoot;
+      const cacheDir = await pickDirectory(`Pasta de cache de ${tool.name}`, defaultCache);
+      if (!cacheDir) return;
       await installTool({
         toolId: tool.id,
         downloadUrlOverride: urlOverride?.trim() || undefined,
+        installDir,
+        cacheDir,
       });
       await refresh();
       setNotice({ kind: "ok", text: `${tool.name} instalado com sucesso!` });
+      // após a instalação, muda para o botão Abrir e inicia o app
+      await handleLaunch(tool);
     } catch (e) {
       setNotice({ kind: "err", text: String(e) });
     } finally {
